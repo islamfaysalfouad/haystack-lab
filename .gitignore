@@ -1,0 +1,26 @@
+# Secrets - never commit
+.env
+*.pem
+*.key
+*.tfvars
+!example.tfvars
+.aws/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+
+# Go / build
+bin/
+*.exe
+
+# Data
+data/
+photos/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
