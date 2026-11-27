@@ -1,0 +1,88 @@
+# NGINX = the edge / reverse proxy. The official image renders this template at
+# startup, replacing ${API_UPSTREAM} and ${MAX_UPLOAD} from environment variables
+# (all other $variables below are NGINX's own and are left untouched).
+
+# One JSON object per request, on stdout -> `docker logs` / CloudWatch friendly.
+# dir_cache / photo_cache come from headers set by the API, so the log itself
+# shows which layer served each request.
+log_format haystack escape=json
+  '{"time":"$time_iso8601","remote":"$remote_addr","method":"$request_method",'
+  '"uri":"$request_uri","status":$status,"bytes":$body_bytes_sent,'
+  '"rt":$request_time,"upstream_rt":"$upstream_response_time",'
+  '"dir_cache":"$upstream_http_x_dir_cache","photo_cache":"$upstream_http_x_photo_cache",'
+  '"req_id":"$request_id"}';
+
+# Abuse protection on WRITES only (upload/delete): 10 requests/second per client IP.
+# Reads are cheap thanks to the caches, and we want to load-test them freely.
+# (nginx does not count requests whose key is empty, so GETs are never limited.)
+map $request_method $write_key {
+    POST    $binary_remote_addr;
+    DELETE  $binary_remote_addr;
+    default "";
+}
+limit_req_zone $write_key zone=photos_write:10m rate=10r/s;
+limit_req_status 429;
+
+upstream api_backend {
+    server ${API_UPSTREAM};
+    keepalive 16;               # reuse TCP connections to the API
+}
+
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;          # do not advertise the NGINX version
+    access_log /var/log/nginx/access.log haystack;
+
+    client_max_body_size ${MAX_UPLOAD};   # bigger bodies are rejected here with 413,
+                                          # before they ever reach the API
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Edge $hostname always;   # which edge node answered (useful in the demo)
+
+    # Proxy settings shared by every location below (they are inherited).
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_connect_timeout 3s;
+    proxy_send_timeout 30s;
+    proxy_read_timeout 30s;
+    proxy_next_upstream off;    # never silently retry an upload on another try
+
+    root /usr/share/nginx/html;
+
+    # --- static web page (upload form + gallery) ---
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # --- the API ---
+    location /photos {
+        limit_req zone=photos_write burst=20 nodelay;
+        proxy_pass http://api_backend;
+    }
+
+    # --- health ---
+    location = /healthz {       # NGINX itself is alive (answered locally)
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+    location = /readyz {        # the whole chain works (API -> Mongo + photostore)
+        access_log off;
+        proxy_pass http://api_backend;
+    }
+
+    # --- counters: only reachable from private networks, never from the internet ---
+    location = /stats {
+        allow 127.0.0.1;
+        allow 10.0.0.0/8;
+        allow 172.16.0.0/12;
+        allow 192.168.0.0/16;
+        deny all;
+        proxy_pass http://api_backend;
+    }
+}

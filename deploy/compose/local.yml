@@ -1,0 +1,77 @@
+# The COMPLETE system on one machine: the local dev setup, and Plan B for the
+# demo if AWS or the network fails. Only NGINX is reachable from outside (port 8080);
+# everything else lives on the private compose network, like a real deployment.
+#
+#   browser -> nginx -> api -> mongo + redis-dir   (directory)
+#                          \-> photostore + redis-photo   (object store)
+services:
+  mongo:
+    image: mongo:7
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - mongo-data:/data/db
+
+  redis-dir:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  redis-photo:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  photostore:
+    build: ../../services/photostore
+    environment:
+      REDIS_ADDR: redis-photo:6379
+    volumes:
+      - photos:/data
+    depends_on:
+      redis-photo:
+        condition: service_healthy
+
+  api:
+    build: ../../services/api
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      REDIS_ADDR: redis-dir:6379
+      PHOTOSTORE_URL: http://photostore:8081
+    restart: on-failure
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis-dir:
+        condition: service_healthy
+      photostore:
+        condition: service_started
+
+  nginx:
+    image: nginx:1.27-alpine
+    environment:
+      API_UPSTREAM: api:8080
+      MAX_UPLOAD: 11m
+    volumes:
+      - ../nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ../nginx/html:/usr/share/nginx/html:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy   # nginx resolves "api" at startup, so api must exist first
+
+volumes:
+  mongo-data:
+  photos:

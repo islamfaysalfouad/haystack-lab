@@ -1,0 +1,62 @@
+# Phase 2: the full backend on one machine (local testing only):
+#   api -> directory (mongo + redis-dir)  and  api -> photostore (+ redis-photo)
+# Phase 3 adds NGINX in front; Phase 4 spreads these across 3 EC2 machines.
+services:
+  mongo:
+    image: mongo:7
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - mongo-data:/data/db
+
+  redis-dir:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  redis-photo:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  photostore:
+    build: ../../services/photostore
+    environment:
+      REDIS_ADDR: redis-photo:6379
+    volumes:
+      - photos:/data
+    depends_on:
+      redis-photo:
+        condition: service_healthy
+
+  api:
+    build: ../../services/api
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      REDIS_ADDR: redis-dir:6379
+      PHOTOSTORE_URL: http://photostore:8081
+    ports:
+      - "8080:8080"
+    restart: on-failure
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis-dir:
+        condition: service_healthy
+      photostore:
+        condition: service_started
+
+volumes:
+  mongo-data:
+  photos:

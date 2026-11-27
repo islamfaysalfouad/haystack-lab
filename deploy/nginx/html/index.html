@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haystack Photos</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#667085; --line:#e3e6eb; --accent:#2f6fed; --hit:#12805c; --miss:#b25e09; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161c; --card:#1b212a; --text:#e8ecf2; --muted:#98a2b3; --line:#2b3340; --accent:#6a9bff; --hit:#4ad1a0; --miss:#f0a24b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 20px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); padding:4px 10px; font-size:13px; }
+  #msg { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:14px; margin-top:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .card img { width:100%; height:150px; object-fit:cover; display:block; background:var(--line); }
+  .meta { padding:10px 12px; font-size:13px; }
+  .name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row { color:var(--muted); display:flex; justify-content:space-between; align-items:center; margin-top:6px; gap:6px; }
+  .hit { color:var(--hit); font-weight:600; } .miss { color:var(--miss); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Haystack Photos</h1>
+  <p class="sub">Browser &rarr; NGINX &rarr; API &rarr; Directory (MongoDB + cache) &amp; Photo Store (+ cache). Reload the page and watch MISS turn into HIT.</p>
+  <div class="bar">
+    <input type="file" id="file" accept="image/*" multiple>
+    <button id="up">Upload</button>
+    <span id="msg"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+const grid = document.getElementById('grid'), msg = document.getElementById('msg');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
+
+async function card(p) {
+  const c = el('div', 'card'), img = el('img'), m = el('div', 'meta');
+  const row = el('div', 'row'), badge = el('span'), del = el('button', 'ghost', 'Delete');
+  m.append(el('div', 'name', p.name), el('div', null, kb(p.size)), row);   // textContent only: names are user input
+  row.append(badge, del); c.append(img, m);
+  const t0 = performance.now();
+  const r = await fetch(p.url);
+  const blob = await r.blob();
+  img.src = URL.createObjectURL(blob);
+  const ms = Math.round(performance.now() - t0);
+  const d = r.headers.get('X-Dir-Cache'), f = r.headers.get('X-Photo-Cache');
+  badge.append('dir ', Object.assign(el('span', d === 'HIT' ? 'hit' : 'miss', d), {}), ' · photo ',
+               el('span', f === 'HIT' ? 'hit' : 'miss', f), ' · ' + ms + ' ms');
+  del.onclick = async () => { await fetch(p.url, { method: 'DELETE' }); c.remove(); };
+  return c;
+}
+
+async function load() {
+  const r = await fetch('/photos?limit=24');
+  const list = await r.json();
+  grid.replaceChildren(...await Promise.all(list.map(card)));
+}
+
+document.getElementById('up').onclick = async () => {
+  const files = document.getElementById('file').files;
+  if (!files.length) { msg.textContent = 'Choose a photo first.'; return; }
+  for (const f of files) {
+    const fd = new FormData(); fd.append('file', f);
+    msg.textContent = 'Uploading ' + f.name + '...';
+    const r = await fetch('/photos', { method: 'POST', body: fd });
+    if (!r.ok) { msg.textContent = f.name + ': ' + r.status + ' ' + (await r.text()).trim(); return; }
+  }
+  msg.textContent = 'Done.'; load();
+};
+load();
+</script>
+</body>
+</html>
