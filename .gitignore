@@ -24,3 +24,7 @@ photos/
 .DS_Store
 .vscode/
 .idea/
+
+# terraform
+.terraform/
+crash.log
