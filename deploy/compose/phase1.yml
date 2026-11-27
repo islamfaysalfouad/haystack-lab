@@ -1,0 +1,27 @@
+# Phase 1: photostore + Redis cache, all on one machine (local testing only).
+# Phase 4 splits these across two EC2 instances.
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  photostore:
+    build: ../../services/photostore
+    environment:
+      REDIS_ADDR: redis:6379
+      CACHE_TTL_SECONDS: "300"
+    ports:
+      - "8081:8081"
+    volumes:
+      - photos:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  photos:
