@@ -1,0 +1,30 @@
+# Machine C "data" (10.0.1.10): the object store. Run on that machine from ~/haystack:
+#   docker compose -f deploy/compose/aws-data.yml up -d --build
+# Only photostore's port 8081 is published; the security group lets ONLY the app machine reach it.
+# NOTE: photostore has no authentication, so that security group is its only protection.
+services:
+  redis-photo:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  photostore:
+    build: ../../services/photostore
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis-photo:6379
+    ports:
+      - "8081:8081"
+    volumes:
+      - photos:/data
+    depends_on:
+      redis-photo:
+        condition: service_healthy
+
+volumes:
+  photos:

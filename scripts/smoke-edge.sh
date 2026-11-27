@@ -25,5 +25,5 @@ check "read photo through nginx"            200 "$(code $BASE/photos/$ID)"
 check "edge header present"                 true "$(curl -s -D - -o /dev/null $BASE/photos/$ID | grep -qi '^x-edge:' && echo true || echo false)"
 check "cleanup"                             204 "$(code -X DELETE $BASE/photos/$ID)"
 echo; echo "Last access-log lines (look for dir_cache / photo_cache):"
-docker compose -f deploy/compose/local.yml logs --no-log-prefix --tail 3 nginx 2>/dev/null || true
+case "$BASE" in *localhost*|*127.0.0.1*) docker compose -f deploy/compose/local.yml logs --no-log-prefix --tail 3 nginx 2>/dev/null || true ;; *) echo "(remote target: read the log on the edge machine)" ;; esac
 echo; echo "passed=$pass failed=$fail"; [ "$fail" -eq 0 ]
