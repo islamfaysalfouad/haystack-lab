@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [photostore, api]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/${{ matrix.service }}/go.mod
+          cache-dependency-path: services/${{ matrix.service }}/go.mod
+      # Some tests start a real redis-server and skip themselves if it is missing.
+      - name: Install redis-server
+        run: sudo apt-get update && sudo apt-get install -y redis-server
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  docker:
+    name: Docker build (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [photostore, api]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t haystack-${{ matrix.service }}:ci services/${{ matrix.service }}
+
+  nginx:
+    name: NGINX config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The official image renders the template (envsubst) and then we ask nginx to validate the result.
+      - name: nginx -t
+        run: |
+          docker run --rm \
+            -e API_UPSTREAM=10.0.1.20:8080 -e MAX_UPLOAD=11m \
+            -v "$PWD/deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro" \
+            -v "$PWD/deploy/nginx/html:/usr/share/nginx/html:ro" \
+            nginx:1.27-alpine nginx -t
+
+  compose:
+    name: Compose files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate every compose file
+        run: |
+          for f in deploy/compose/*.yml; do
+            echo "== $f"
+            docker compose -f "$f" config -q
+          done
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh infra/terraform/user-data.sh
