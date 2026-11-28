@@ -1,5 +1,7 @@
-# Machine A "edge" (10.0.1.30): NGINX, the only machine open to the internet (port 80).
+# Machine A "edge" (10.0.1.30): NGINX, the only machine open to the internet (port 80),
+# plus the monitoring stack (Prometheus + Grafana), which is NOT reachable from the internet.
 #   docker compose -f deploy/compose/aws-edge.yml up -d
+# Grafana listens on 127.0.0.1:3000 only; open it through an SSH tunnel:  bash scripts/tunnel.sh
 services:
   nginx:
     image: nginx:1.27-alpine
@@ -12,3 +14,59 @@ services:
       - ../nginx/html:/usr/share/nginx/html:ro
     ports:
       - "80:80"
+
+  # ---- monitoring --------------------------------------------------------
+  # NGINX's own counters (reads nginx:8088/nginx_status, an internal-only port).
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    restart: unless-stopped
+    command: ["--nginx.scrape-uri=http://nginx:8088/nginx_status"]
+    ports:
+      - "127.0.0.1:9113:9113"
+    depends_on:
+      - nginx
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+
+  # Host network so it can reach 127.0.0.1 exporters and the private IPs of the other machines.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1            # never reachable from outside; use the SSH tunnel
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # the dashboard opens without a login (viewer only)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}   # only matters inside the tunnel
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  prom-data:
+  grafana-data:

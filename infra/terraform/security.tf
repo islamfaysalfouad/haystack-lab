@@ -51,6 +51,21 @@ resource "aws_vpc_security_group_ingress_rule" "data_from_app" {
   description                  = "Photostore from app"
 }
 
+# Prometheus (on the edge machine) scrapes node_exporter on the other two machines.
+resource "aws_vpc_security_group_ingress_rule" "node_exporter" {
+  for_each = {
+    app  = aws_security_group.app.id
+    data = aws_security_group.data.id
+  }
+
+  security_group_id            = each.value
+  referenced_security_group_id = aws_security_group.edge.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9100
+  to_port                      = 9100
+  description                  = "node_exporter from edge (Prometheus)"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "ssh" {
   for_each = {
     edge = aws_security_group.edge.id

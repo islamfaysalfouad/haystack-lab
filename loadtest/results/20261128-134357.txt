@@ -1,0 +1,49 @@
+Haystack load test: 30 photos of ~200 KB, via NGINX on 3.71.42.133
+-- seeding
+seeded 30 photos (~200 KB each)
+
+== 1. COLD: both caches empty (MongoDB + disk)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+MISS  MISS       30      5.00     10.00     12.00      5.67
+
+== 2. directory cached, photo cache empty (disk read)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   MISS       30      3.00      4.00      5.00      3.47
+
+== 3. directory cache empty (MongoDB), photo cached
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+MISS  HIT        30      4.00      6.00      6.00      4.07
+
+== 4. WARM: both caches hot (3 rounds)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   HIT        90      3.00      4.00      5.00      3.03
+
+== 5. NO CACHE under load: Redis disabled, 50 virtual users for 30 s (k6)
+    ✓ 'p(95)<500' p(95)=141.59ms
+    ✓ 'rate<0.01' rate=0.00%
+    checks_failed......: 0.00%   0 out of 18158
+    ✓ status 200
+    http_req_duration..............: avg=82.35ms min=11.14ms med=77.41ms max=310.95ms p(90)=124.75ms p(95)=141.59ms
+    http_req_failed................: 0.00%  0 out of 18158
+    http_reqs......................: 18158  603.689462/s
+
+== NGINX view: no cache
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+MISS  MISS    18158     71.00    133.00    169.00     75.98
+
+== 6. WARM under load: caches on, 50 virtual users for 30 s (k6)
+    ✓ 'p(95)<500' p(95)=110.77ms
+    ✓ 'rate<0.01' rate=0.00%
+    checks_failed......: 0.00%   0 out of 24033
+    ✓ status 200
+    http_req_duration..............: avg=61.94ms min=4.34ms med=60.74ms max=268.57ms p(90)=97.87ms p(95)=110.77ms
+    http_req_failed................: 0.00%  0 out of 24033
+    http_reqs......................: 24033  799.218306/s
+
+== NGINX view: warm
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   HIT     24033     30.00     88.00    112.00     36.81
+
+-- cleaning up the test photos
+cleaned
+Report saved: /mnt/d/Dist-Labs/Lab3/loadtest/results/20261128-134357.txt

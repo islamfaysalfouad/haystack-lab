@@ -1,0 +1,27 @@
+# Prometheus runs on the edge machine (host network) and pulls ("scrapes") metrics every 5 s.
+# Security groups allow exactly these paths: edge -> app:8080, edge -> app:9100, edge -> data:9100.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  # The API's own metrics: request counts, latency histograms, HIT/MISS per cache layer.
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["10.0.1.20:8080"]
+
+  # CPU / memory / network of each machine (node_exporter runs on all three).
+  - job_name: node
+    static_configs:
+      - targets: ["127.0.0.1:9100"]
+        labels: { machine: edge }
+      - targets: ["10.0.1.20:9100"]
+        labels: { machine: app }
+      - targets: ["10.0.1.10:9100"]
+        labels: { machine: data }
+
+  # NGINX connections and request totals (via nginx-prometheus-exporter).
+  - job_name: nginx
+    static_configs:
+      - targets: ["127.0.0.1:9113"]

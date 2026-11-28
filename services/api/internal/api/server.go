@@ -34,6 +34,8 @@ type Server struct {
 	cfg    Config
 	log    *slog.Logger
 
+	metrics *metrics
+
 	uploads, downloads, deletes, dirHits, dirMisses atomic.Int64
 }
 
@@ -41,7 +43,7 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func New(dir Directory, cache Cache, cfg Config, log *slog.Logger) *Server {
 	cfg.PhotoStoreURL = strings.TrimRight(cfg.PhotoStoreURL, "/")
-	return &Server{dir: dir, cache: cache, cfg: cfg, log: log,
+	return &Server{dir: dir, cache: cache, cfg: cfg, log: log, metrics: newMetrics(),
 		client: &http.Client{Timeout: 15 * time.Second}}
 }
 
@@ -55,6 +57,7 @@ func (s *Server) Routes() http.Handler {
 	// liveness: "the process is up". readiness: "its dependencies work too".
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
+	mux.HandleFunc("GET /metrics", s.handleMetrics) // for Prometheus; NGINX does not forward it to the internet
 	mux.HandleFunc("GET /stats", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, "uploads %d\ndownloads %d\ndeletes %d\ndir_cache_hits %d\ndir_cache_misses %d\n",
 			s.uploads.Load(), s.downloads.Load(), s.deletes.Load(), s.dirHits.Load(), s.dirMisses.Load())
@@ -65,8 +68,18 @@ func (s *Server) Routes() http.Handler {
 func (s *Server) logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		s.log.Info("request", "method", r.Method, "path", r.URL.Path, "dur", time.Since(start).String())
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		dur := time.Since(start)
+		route := routeLabel(r)
+		code := rec.code
+		if code == 0 {
+			code = http.StatusOK
+		}
+		if route != "GET /metrics" {
+			s.metrics.observeRequest(route, code, dur)
+		}
+		s.log.Info("request", "method", r.Method, "path", r.URL.Path, "dur", dur.String())
 	})
 }
 
@@ -235,6 +248,7 @@ func (s *Server) lookupOrFail(w http.ResponseWriter, r *http.Request) (Meta, str
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	m, dirStatus, ok := s.lookupOrFail(w, r)
 	if !ok {
 		return
@@ -255,9 +269,11 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", m.ContentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(m.Size, 10))
 	w.Header().Set("X-Dir-Cache", dirStatus)
-	w.Header().Set("X-Photo-Cache", resp.Header.Get("X-Cache"))
+	photoStatus := resp.Header.Get("X-Cache")
+	w.Header().Set("X-Photo-Cache", photoStatus)
 	io.Copy(w, resp.Body)
 	s.downloads.Add(1)
+	s.metrics.observeRead(dirStatus, photoStatus, time.Since(start))
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {

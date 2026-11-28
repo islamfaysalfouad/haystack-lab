@@ -86,3 +86,13 @@ server {
         proxy_pass http://api_backend;
     }
 }
+
+# --- NGINX's own counters for Prometheus (via nginx-prometheus-exporter) ---
+# Port 8088 is NOT published by Docker: only containers on the same compose network can reach it.
+server {
+    listen 8088;
+    access_log off;
+    location = /nginx_status {
+        stub_status;
+    }
+}

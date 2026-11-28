@@ -41,5 +41,16 @@ services:
       redis-dir:
         condition: service_healthy
 
+  # Host metrics (CPU, memory, network) for Prometheus on the edge machine.
+  # Port 9100 is open ONLY to the edge machine's security group.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+
 volumes:
   mongo-data:
