@@ -1,0 +1,50 @@
+Haystack load test: 30 photos of ~200 KB, via NGINX on 3.71.42.133
+-- seeding
+seeded 30 photos (~200 KB each)
+
+== 1. COLD: both caches empty (MongoDB + disk)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   MISS       12      4.00      5.00      5.00      3.75
+MISS  MISS       18      4.00      9.00      9.00      4.56
+
+== 2. directory cached, photo cache empty (disk read)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   MISS       30      4.00      6.00      6.00      3.83
+
+== 3. directory cache empty (MongoDB), photo cached
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+MISS  HIT        30      4.00      6.00      7.00      3.90
+
+== 4. WARM: both caches hot (3 rounds)
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   HIT        90      3.00      4.00      5.00      3.11
+
+== 5. NO CACHE under load: Redis disabled, 50 virtual users for 30 s (k6)
+    ✓ 'p(95)<500' p(95)=134.36ms
+    ✓ 'rate<0.01' rate=0.00%
+    checks_failed......: 0.00%   0 out of 18553
+    ✓ status 200
+    http_req_duration..............: avg=80.57ms min=9.19ms med=76.81ms max=236.9ms  p(90)=119.29ms p(95)=134.36ms
+    http_req_failed................: 0.00%  0 out of 18553
+    http_reqs......................: 18553  617.156596/s
+
+== NGINX view: no cache
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+MISS  MISS    18553     70.00    128.00    158.00     74.16
+
+== 6. WARM under load: caches on, 50 virtual users for 30 s (k6)
+    ✓ 'p(95)<500' p(95)=112.29ms
+    ✓ 'rate<0.01' rate=0.00%
+    checks_failed......: 0.00%   0 out of 23460
+    ✓ status 200
+    http_req_duration..............: avg=63.38ms min=6.29ms med=62.06ms max=454.87ms p(90)=97.45ms p(95)=112.29ms
+    http_req_failed................: 0.00%  0 out of 23460
+    http_reqs......................: 23460  781.366269/s
+
+== NGINX view: warm
+dir   photo       n    p50 ms    p95 ms    p99 ms   mean ms
+HIT   HIT     23460     32.00     87.00    133.00     38.32
+
+-- cleaning up the test photos
+cleaned
+Report saved: /mnt/d/Dist-Labs/Lab3/loadtest/results/20261128-132847.txt
